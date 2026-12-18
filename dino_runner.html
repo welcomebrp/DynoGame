@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dino Runner</title>
+<style>
+  :root { color-scheme: light; --ink:#172033; --blue:#2563eb; --muted:#64748b; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; min-height:100vh; display:grid; place-items:center; padding:20px;
+    font-family:system-ui,-apple-system,Segoe UI,sans-serif;
+    background:linear-gradient(135deg,#eaf3ff,#f8fbff 55%,#e9f7ff); color:var(--ink);
+  }
+  .wrap { width:min(900px,100%); }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:0 0 14px; }
+  h1 { margin:0; font-size:clamp(25px,4vw,36px); letter-spacing:-1px; }
+  .tag { color:var(--muted); font-size:13px; }
+  .game-card { background:#fff; border:1px solid #dbeafe; border-radius:22px; padding:clamp(12px,3vw,24px); box-shadow:0 18px 55px #1e40af18; }
+  .hud { display:flex; justify-content:space-between; align-items:center; margin:0 4px 12px; color:#475569; font-weight:700; }
+  .score { font-variant-numeric:tabular-nums; color:#1d4ed8; }
+  .stage { position:relative; overflow:hidden; border:2px solid #dbeafe; border-radius:14px; background:linear-gradient(#f4faff,#fff); }
+  canvas { display:block; width:100%; height:auto; touch-action:manipulation; }
+  .overlay { position:absolute; inset:0; display:grid; place-items:center; text-align:center; padding:20px; background:#eff6ffb8; }
+  .overlay.hidden { display:none; }
+  .panel { max-width:420px; }
+  .panel h2 { margin:0 0 8px; font-size:clamp(25px,5vw,38px); }
+  .panel p { color:#475569; margin:0 0 18px; }
+  button { border:0; border-radius:999px; padding:12px 22px; font:700 15px inherit; font-family:inherit; cursor:pointer; color:white; background:var(--blue); box-shadow:0 5px 14px #2563eb40; }
+  button:hover { background:#1d4ed8; transform:translateY(-1px); }
+  .help { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:15px 4px 0; color:var(--muted); font-size:13px; }
+  kbd { background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; border-radius:5px; padding:2px 6px; font:600 12px system-ui; }
+  .mobile { display:none; margin-top:14px; width:100%; }
+  @media (max-width:600px) { header { align-items:flex-start; flex-direction:column; } .mobile { display:block; } .help { line-height:1.7; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <div><h1>🦖 Dino Runner</h1><div class="tag">A tiny endless runner — how far can you go?</div></div>
+    <div class="tag">HTML · CSS · JavaScript</div>
+  </header>
+  <section class="game-card">
+    <div class="hud"><span>BEST: <span id="best" class="score">0</span></span><span>SCORE: <span id="score" class="score">0</span></span></div>
+    <div class="stage">
+      <canvas id="game" width="820" height="260" aria-label="Dino runner game"></canvas>
+      <div class="overlay" id="overlay">
+        <div class="panel"><h2 id="message">Ready to run?</h2><p id="submessage">Jump over the cacti and keep running for as long as you can.</p><button id="start">Start game</button></div>
+      </div>
+    </div>
+    <button class="mobile" id="jump">Tap to jump</button>
+    <div class="help"><span><kbd>SPACE</kbd> / <kbd>↑</kbd> / tap to jump</span><span><kbd>↓</kbd> to duck · <kbd>P</kbd> to pause</span><span>Tip: obstacles get faster as your score grows.</span></div>
+  </section>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best');
+  const overlay = document.getElementById('overlay'), message = document.getElementById('message');
+  const submessage = document.getElementById('submessage'), startBtn = document.getElementById('start');
+  const W = canvas.width, H = canvas.height, ground = 212;
+  let dino, obstacles, clouds, score, best = Number(localStorage.getItem('dinoBest') || 0);
+  let speed, frame, running = false, paused = false, gameOver = false, last = 0, raf;
+  bestEl.textContent = best;
+  function reset() {
+    dino = {x:75,y:ground-44,w:38,h:44,vy:0,onGround:true,duck:false};
+    obstacles=[]; clouds=[{x:170,y:48,s:1},{x:480,y:75,s:.75},{x:700,y:38,s:.9}];
+    score=0; speed=6; frame=0; scoreEl.textContent='0'; gameOver=false; paused=false;
+  }
+  function drawCloud(x,y,s) {
+    ctx.fillStyle='#dbeafe'; ctx.beginPath(); ctx.arc(x,y,13*s,0,Math.PI*2);
+    ctx.arc(x+16*s,y-7*s,17*s,0,Math.PI*2); ctx.arc(x+34*s,y,12*s,0,Math.PI*2); ctx.fill();
+  }
+  function drawDino() {
+    const h=dino.duck?27:44, y=dino.duck?ground-h:dino.y;
+    ctx.fillStyle='#2563eb';
+    ctx.fillRect(dino.x+7,y+10,27,h-10);
+    ctx.fillRect(dino.x+23,y,19,19);
+    ctx.fillRect(dino.x+36,y+7,10,8);
+    ctx.fillRect(dino.x,y+17,11,8);
+    ctx.fillStyle='#fff'; ctx.fillRect(dino.x+34,y+5,4,4);
+    ctx.fillStyle='#1e40af';
+    if(dino.onGround && !dino.duck && frame%16<8) { ctx.fillRect(dino.x+12,ground-9,7,9); ctx.fillRect(dino.x+28,ground-5,7,5); }
+    else { ctx.fillRect(dino.x+12,y+h-9,7,9); ctx.fillRect(dino.x+28,y+h-9,7,9); }
+  }
+  function drawCactus(o) {
+    ctx.fillStyle='#16a34a'; const x=o.x,y=ground-o.h;
+    ctx.fillRect(x+8,y,13,o.h); ctx.fillRect(x,y+o.h*.38,9,8); ctx.fillRect(x,y+o.h*.25,7,17);
+    ctx.fillRect(x+19,y+o.h*.55,9,8); ctx.fillRect(x+22,y+o.h*.4,7,17);
+  }
+  function render() {
+    ctx.clearRect(0,0,W,H);
+    clouds.forEach(c=>drawCloud(c.x,c.y,c.s));
+    ctx.strokeStyle='#94a3b8'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(0,ground); ctx.lineTo(W,ground); ctx.stroke();
+    ctx.fillStyle='#cbd5e1';
+    for(let i=0;i<9;i++){let x=(i*113-(frame*speed*.7)%113);ctx.fillRect(x,ground+14,22,2);}
+    obstacles.forEach(drawCactus); drawDino();
+  }
+  function jump() { if(!running || paused) return; if(dino.onGround){dino.vy=-12.8;dino.onGround=false;} }
+  function spawn() { const h=30+Math.random()*25; obstacles.push({x:W+10,h,w:29}); }
+  function update() {
+    frame++;
+    dino.vy+=.62; dino.y+=dino.vy;
+    if(dino.y>=ground-dino.h){dino.y=ground-dino.h;dino.vy=0;dino.onGround=true;}
+    clouds.forEach(c=>{c.x-=speed*.22;if(c.x<-60)c.x=W+40;});
+    obstacles.forEach(o=>o.x-=speed);
+    obstacles=obstacles.filter(o=>o.x+35>0);
+    if(frame%Math.max(42,Math.floor(92-speed*3))===0) spawn();
+    speed=Math.min(12,speed+.0018);
+    score=Math.floor(frame/5); scoreEl.textContent=score;
+    const dh=dino.duck?27:44, dy=dino.duck?ground-dh:dino.y;
+    for(const o of obstacles) {
+      if(dino.x+35>o.x+3 && dino.x+5<o.x+27 && dy+dh>ground-o.h+3) { endGame(); return; }
+    }
+  }
+  function loop(t) {
+    if(!running)return;
+    if(!last)last=t;
+    if(!paused && t-last>0) update();
+    last=t; render(); raf=requestAnimationFrame(loop);
+  }
+  function show(title,sub,button='Play again') { message.textContent=title;submessage.textContent=sub;startBtn.textContent=button;overlay.classList.remove('hidden'); }
+  function endGame() {
+    running=false; gameOver=true; cancelAnimationFrame(raf);
+    if(score>best){best=score;localStorage.setItem('dinoBest',best);bestEl.textContent=best;}
+    show('Game over!',`Your score: ${score}. Best score: ${best}. Ready for another run?`);
+  }
+  function start() { reset();overlay.classList.add('hidden');running=true;last=0;raf=requestAnimationFrame(loop); }
+  function togglePause() {
+    if(!running)return;
+    paused=!paused;
+    if(paused) show('Paused','Take a breath. Press P or click Resume to continue.','Resume');
+    else {overlay.classList.add('hidden');last=0;}
+  }
+  startBtn.addEventListener('click',()=>{if(running&&paused){paused=false;overlay.classList.add('hidden');last=0;}else start();});
+  document.getElementById('jump').addEventListener('pointerdown',jump);
+  canvas.addEventListener('pointerdown',()=>{if(running)jump();});
+  window.addEventListener('keydown',e=>{
+    if(['Space','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
+    if(e.code==='Space'||e.code==='ArrowUp') { if(!running&&!paused)start(); else jump(); }
+    if(e.code==='ArrowDown'&&running&&!paused)dino.duck=true;
+    if(e.code==='KeyP')togglePause();
+    if(e.code==='Enter'&&!running)start();
+  });
+  window.addEventListener('keyup',e=>{if(e.code==='ArrowDown'&&dino)dino.duck=false;});
+  reset(); render();
+})();
+</script>
+</body>
+</html>
